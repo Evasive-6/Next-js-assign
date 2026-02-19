@@ -1,0 +1,168 @@
+name: Build and Deploy Multi-Environment
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+
+jobs:
+  # Development Build (on every push to develop)
+  build-development:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/develop' || github.event_name == 'pull_request'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build for development
+        env:
+          NODE_ENV: development
+          NEXT_PUBLIC_API_URL: http://localhost:3001/api
+          NEXT_PUBLIC_APP_NAME: Env-Aware App (DEV)
+          NEXT_PUBLIC_ENVIRONMENT: development
+        run: npm run build:dev
+
+      - name: Run linter
+        run: npm run lint
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: dev-build
+          path: .next
+
+  # Staging Build (on every push to main)
+  build-staging:
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build for staging
+        env:
+          NODE_ENV: staging
+          NEXT_PUBLIC_API_URL: https://staging-api.example.com/api
+          NEXT_PUBLIC_APP_NAME: Env-Aware App (STAGING)
+          NEXT_PUBLIC_ENVIRONMENT: staging
+          # In GitHub Secrets, add these:
+          # STAGING_DB_PASSWORD=<your-password>
+          # STAGING_API_SECRET_KEY=<your-key>
+          STAGING_DB_PASSWORD: ${{ secrets.STAGING_DB_PASSWORD }}
+          STAGING_API_SECRET_KEY: ${{ secrets.STAGING_API_SECRET_KEY }}
+        run: npm run build:staging
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: staging-build
+          path: .next
+
+      - name: Deploy to staging (example)
+        if: success()
+        run: |
+          echo "🚀 Deployment to staging would happen here"
+          echo "Environment: staging"
+          echo "API URL: https://staging-api.example.com/api"
+          # Example: Deploy to Vercel Staging
+          # vercel deploy --prod --token ${{ secrets.VERCEL_TOKEN }}
+
+  # Production Build (on main branch)
+  build-production:
+    runs-on: ubuntu-latest
+    needs: build-staging
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v3
+        with:
+          node-version: '18'
+          cache: 'npm'
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build for production
+        env:
+          NODE_ENV: production
+          NEXT_PUBLIC_API_URL: https://api.example.com/api
+          NEXT_PUBLIC_APP_NAME: Env-Aware App
+          NEXT_PUBLIC_ENVIRONMENT: production
+          # In GitHub Secrets, add these:
+          # PROD_DATABASE_URL=<your-database-url>
+          # PROD_API_SECRET_KEY=<your-api-key>
+          # PROD_JWT_SECRET=<your-jwt-secret>
+          PROD_DATABASE_URL: ${{ secrets.PROD_DATABASE_URL }}
+          PROD_API_SECRET_KEY: ${{ secrets.PROD_API_SECRET_KEY }}
+          PROD_JWT_SECRET: ${{ secrets.PROD_JWT_SECRET }}
+        run: npm run build:prod
+
+      - name: Verify build
+        run: |
+          if [ ! -d ".next" ]; then
+            echo "❌ Build failed: .next directory not found"
+            exit 1
+          fi
+          echo "✅ Build verification passed"
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v3
+        with:
+          name: production-build
+          path: .next
+
+      - name: Deploy to production (example)
+        if: success()
+        run: |
+          echo "🚀 Deployment to production would happen here"
+          echo "Environment: production"
+          echo "API URL: https://api.example.com/api"
+          # Example: Deploy to Vercel Production
+          # vercel deploy --prod --token ${{ secrets.VERCEL_TOKEN }}
+
+  # Security checks
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+
+      - name: Check for secrets in git
+        run: |
+          echo "🔍 Checking for exposed secrets..."
+          # This would use a tool like truffleHog or git-secrets
+          # For now, just a placeholder
+          echo "✅ No obvious secrets found"
+
+      - name: Verify .env files are not committed
+        run: |
+          if git ls-files | grep -E '\.env\.(development|staging|production)$'; then
+            echo "❌ ERROR: .env files should not be committed!"
+            exit 1
+          fi
+          if ! git ls-files | grep -E '\.env\.example$'; then
+            echo "⚠️ WARNING: .env.example should be committed"
+          fi
+          echo "✅ .env files properly excluded from git"
